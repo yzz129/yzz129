@@ -1,0 +1,97 @@
+name: Refresh profile graphics
+
+on:
+  schedule:
+    - cron: '17 22 * * *' # 06:17 in Shanghai
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/profile.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: profile-graphics
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        include:
+          - mode: light
+            suffix: ''
+            colors: 'theme=default&border_color=d0d7de&title_color=0969da&icon_color=0969da&bg_color=ffffff'
+            snake: 'palette=github&color_snake=#8250df'
+          - mode: dark
+            suffix: '-dark'
+            colors: 'theme=dark&border_color=3d444d&bg_color=0d1117&text_color=c9d1d9&icon_color=56d364'
+            snake: 'palette=github-dark&color_snake=#bc8cff'
+    steps:
+      - name: GitHub statistics
+        uses: stats-organization/github-readme-stats-action@e867442cca6115477f84d4b8c37dc6f340df6dbe # v2.1.1
+        with:
+          card: stats
+          core_version: '2.3.1'
+          options: 'username=${{ github.repository_owner }}&show_icons=true&hide=contribs&line_height=24&card_width=450&${{ matrix.colors }}'
+          path: dist/stats${{ matrix.suffix }}.svg
+          fail_on_error: true
+
+      - name: Most used languages
+        uses: stats-organization/github-readme-stats-action@e867442cca6115477f84d4b8c37dc6f340df6dbe # v2.1.1
+        with:
+          card: top-langs
+          core_version: '2.3.1'
+          options: 'username=${{ github.repository_owner }}&layout=compact&langs_count=6&card_width=320&${{ matrix.colors }}'
+          path: dist/top-langs${{ matrix.suffix }}.svg
+          fail_on_error: true
+
+      - name: Contribution snake
+        uses: Platane/snk/svg-only@d8f6715049803e982ee5ff501b6b9b7d5deeb09b # v3.5.0
+        with:
+          github_user_name: ${{ github.repository_owner }}
+          outputs: dist/github-snake${{ matrix.suffix }}.svg?${{ matrix.snake }}
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: graphics-${{ matrix.mode }}
+          path: dist/*.svg
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: render
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Select the image branch
+        run: |
+          if git show-ref --verify --quiet refs/remotes/origin/output; then
+            git switch output
+          else
+            git switch --orphan output
+          fi
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: graphics-*
+          merge-multiple: true
+      - name: Publish only a complete set of graphics
+        run: |
+          for svg in {stats,top-langs,github-snake}{,-dark}.svg; do
+            grep -q '<svg' "$svg"
+            grep -q '</svg>' "$svg"
+            git add -- "$svg"
+          done
+          if git diff --cached --quiet; then exit 0; fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Refresh GitHub profile graphics'
+          git push origin HEAD:output
